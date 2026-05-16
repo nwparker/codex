@@ -416,6 +416,10 @@ impl CodexThread {
         self.rollout_path.clone()
     }
 
+    pub async fn current_rollout_path(&self) -> anyhow::Result<Option<PathBuf>> {
+        self.codex.session.current_rollout_path().await
+    }
+
     pub fn session_configured(&self) -> SessionConfiguredEvent {
         self.session_configured.clone()
     }

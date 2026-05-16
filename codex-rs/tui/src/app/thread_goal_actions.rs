@@ -10,6 +10,7 @@ use crate::goal_display::goal_status_label;
 use crate::goal_display::goal_usage_summary;
 use codex_app_server_protocol::ThreadGoalStatus;
 use codex_protocol::ThreadId;
+use color_eyre::eyre::Report;
 
 impl App {
     pub(super) async fn open_thread_goal_menu(
@@ -25,8 +26,10 @@ impl App {
         let response = match result {
             Ok(response) => response,
             Err(err) => {
-                self.chat_widget
-                    .add_error_message(format!("Failed to read thread goal: {err}"));
+                self.chat_widget.add_error_message(format!(
+                    "Failed to read thread goal: {}",
+                    report_chain(&err)
+                ));
                 return;
             }
         };
@@ -87,8 +90,10 @@ impl App {
         let response = match result {
             Ok(response) => response,
             Err(err) => {
-                self.chat_widget
-                    .add_error_message(format!("Failed to read thread goal: {err}"));
+                self.chat_widget.add_error_message(format!(
+                    "Failed to read thread goal: {}",
+                    report_chain(&err)
+                ));
                 return;
             }
         };
@@ -121,8 +126,10 @@ impl App {
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    self.chat_widget
-                        .add_error_message(format!("Failed to read thread goal: {err}"));
+                    self.chat_widget.add_error_message(format!(
+                        "Failed to read thread goal: {}",
+                        report_chain(&err)
+                    ));
                     return;
                 }
             }
@@ -136,8 +143,10 @@ impl App {
                 if self.current_displayed_thread_id() != Some(thread_id) {
                     return;
                 }
-                self.chat_widget
-                    .add_error_message(format!("Failed to replace thread goal: {err}"));
+                self.chat_widget.add_error_message(format!(
+                    "Failed to replace thread goal: {}",
+                    report_chain(&err)
+                ));
                 return;
             }
         }
@@ -166,8 +175,10 @@ impl App {
             ),
             Err(err) => {
                 let action = if replacing_goal { "replace" } else { "set" };
-                self.chat_widget
-                    .add_error_message(format!("Failed to {action} thread goal: {err}"));
+                self.chat_widget.add_error_message(format!(
+                    "Failed to {action} thread goal: {}",
+                    report_chain(&err)
+                ));
             }
         }
     }
@@ -195,9 +206,10 @@ impl App {
                 format!("Goal {}", goal_status_label(response.goal.status)),
                 Some(goal_usage_summary(&response.goal)),
             ),
-            Err(err) => self
-                .chat_widget
-                .add_error_message(format!("Failed to update thread goal: {err}")),
+            Err(err) => self.chat_widget.add_error_message(format!(
+                "Failed to update thread goal: {}",
+                report_chain(&err)
+            )),
         }
     }
 
@@ -223,9 +235,10 @@ impl App {
                     );
                 }
             }
-            Err(err) => self
-                .chat_widget
-                .add_error_message(format!("Failed to clear thread goal: {err}")),
+            Err(err) => self.chat_widget.add_error_message(format!(
+                "Failed to clear thread goal: {}",
+                report_chain(&err)
+            )),
         }
     }
 
@@ -270,4 +283,15 @@ impl App {
             Some("Create a goal before editing it.".to_string()),
         );
     }
+}
+
+fn report_chain(err: &Report) -> String {
+    let mut parts = Vec::new();
+    for cause in err.chain() {
+        let message = cause.to_string();
+        if parts.last() != Some(&message) {
+            parts.push(message);
+        }
+    }
+    parts.join(": ")
 }

@@ -101,23 +101,9 @@ impl ThreadGoalRequestProcessor {
         let thread_id = parse_thread_id_for_request(params.thread_id.as_str())?;
         let state_db = self.state_db_for_materialized_thread(thread_id).await?;
         let running_thread = self.thread_manager.get_thread(thread_id).await.ok();
-        let rollout_path = match running_thread.as_ref() {
-            Some(thread) => thread.rollout_path().ok_or_else(|| {
-                invalid_request(format!(
-                    "ephemeral thread does not support goals: {thread_id}"
-                ))
-            })?,
-            None => codex_rollout::find_thread_path_by_id_str(
-                &self.config.codex_home,
-                &thread_id.to_string(),
-                self.state_db.as_deref(),
-            )
-            .await
-            .map_err(|err| {
-                internal_error(format!("failed to locate thread id {thread_id}: {err}"))
-            })?
-            .ok_or_else(|| invalid_request(format!("thread not found: {thread_id}")))?,
-        };
+        let rollout_path = self
+            .rollout_path_for_goal_thread(thread_id, running_thread.as_ref())
+            .await?;
         reconcile_rollout(
             Some(&state_db),
             rollout_path.as_path(),
@@ -265,23 +251,9 @@ impl ThreadGoalRequestProcessor {
         let thread_id = parse_thread_id_for_request(params.thread_id.as_str())?;
         let state_db = self.state_db_for_materialized_thread(thread_id).await?;
         let running_thread = self.thread_manager.get_thread(thread_id).await.ok();
-        let rollout_path = match running_thread.as_ref() {
-            Some(thread) => thread.rollout_path().ok_or_else(|| {
-                invalid_request(format!(
-                    "ephemeral thread does not support goals: {thread_id}"
-                ))
-            })?,
-            None => codex_rollout::find_thread_path_by_id_str(
-                &self.config.codex_home,
-                &thread_id.to_string(),
-                self.state_db.as_deref(),
-            )
-            .await
-            .map_err(|err| {
-                internal_error(format!("failed to locate thread id {thread_id}: {err}"))
-            })?
-            .ok_or_else(|| invalid_request(format!("thread not found: {thread_id}")))?,
-        };
+        let rollout_path = self
+            .rollout_path_for_goal_thread(thread_id, running_thread.as_ref())
+            .await?;
         reconcile_rollout(
             Some(&state_db),
             rollout_path.as_path(),
@@ -327,8 +299,25 @@ impl ThreadGoalRequestProcessor {
     ) -> Result<StateDbHandle, JSONRPCErrorError> {
         if let Ok(thread) = self.thread_manager.get_thread(thread_id).await {
             if thread.rollout_path().is_none() {
+                if thread.config_snapshot().await.ephemeral {
+                    return Err(invalid_request(format!(
+                        "ephemeral thread does not support goals: {thread_id}"
+                    )));
+                }
+                thread.ensure_rollout_materialized().await;
+            }
+            if thread
+                .current_rollout_path()
+                .await
+                .map_err(|err| {
+                    internal_error(format!(
+                        "failed to read materialized rollout path for thread {thread_id}: {err}"
+                    ))
+                })?
+                .is_none()
+            {
                 return Err(invalid_request(format!(
-                    "ephemeral thread does not support goals: {thread_id}"
+                    "thread goals require materialized thread metadata: {thread_id}"
                 )));
             }
             if let Some(state_db) = thread.state_db() {
@@ -350,6 +339,43 @@ impl ThreadGoalRequestProcessor {
         self.state_db
             .clone()
             .ok_or_else(|| internal_error("sqlite state db unavailable for thread goals"))
+    }
+
+    async fn rollout_path_for_goal_thread(
+        &self,
+        thread_id: ThreadId,
+        running_thread: Option<&CodexThread>,
+    ) -> Result<PathBuf, JSONRPCErrorError> {
+        if let Some(thread) = running_thread {
+            if let Some(path) = thread.rollout_path() {
+                return Ok(path);
+            }
+            if thread.config_snapshot().await.ephemeral {
+                return Err(invalid_request(format!(
+                    "ephemeral thread does not support goals: {thread_id}"
+                )));
+            }
+            thread.ensure_rollout_materialized().await;
+            if let Some(path) = thread.current_rollout_path().await.map_err(|err| {
+                internal_error(format!(
+                    "failed to read materialized rollout path for thread {thread_id}: {err}"
+                ))
+            })? {
+                return Ok(path);
+            }
+            return Err(invalid_request(format!(
+                "thread goals require materialized thread metadata: {thread_id}"
+            )));
+        }
+
+        codex_rollout::find_thread_path_by_id_str(
+            &self.config.codex_home,
+            &thread_id.to_string(),
+            self.state_db.as_deref(),
+        )
+        .await
+        .map_err(|err| internal_error(format!("failed to locate thread id {thread_id}: {err}")))?
+        .ok_or_else(|| invalid_request(format!("thread not found: {thread_id}")))
     }
 
     async fn emit_thread_goal_snapshot(&self, thread_id: ThreadId) {
